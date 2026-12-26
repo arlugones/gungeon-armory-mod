@@ -13,7 +13,7 @@ namespace GungeonArmoryMod
     {
         public const string PluginGuid = "com.gungeon.armorymod";
         public const string PluginName = "Gungeon Armory Sandbox";
-        public const string PluginVersion = "1.0.2";
+        public const string PluginVersion = "1.0.3";
         private const string OverrideKey = "GungeonArmoryMod";
         private const KeyCode ToggleKey = KeyCode.F2;
         private const KeyCode SoftCursorKey = KeyCode.F3;
@@ -702,6 +702,7 @@ namespace GungeonArmoryMod
                 AddLog("  god [on|off]              - Alterna modo dios (sin dano)");
                 AddLog("  heal                      - Cura toda la salud");
                 AddLog("  armor <n> | keys <n> | money <n> | blanks <n>");
+                AddLog("  inv / equipo / items      - Lista tus armas, objetos y recursos");
                 AddLog("  map [on|off]              - Revela el mapa (o auto-revelado en cada piso)");
                 AddLog("  clear [guns|items|all]    - Limpia inventario");
                 return;
@@ -864,6 +865,12 @@ namespace GungeonArmoryMod
             {
                 string mode = (argsRest.Length == 0) ? "all" : argsRest.ToLowerInvariant();
                 ClearInventory(player, mode);
+                return;
+            }
+
+            if (cmd == "inv" || cmd == "inventory" || cmd == "equipo" || cmd == "items")
+            {
+                ShowInventory(player);
                 return;
             }
 
@@ -1057,6 +1064,103 @@ namespace GungeonArmoryMod
             int next = Math.Max(0, player.Blanks + amt);
             player.Blanks = next;
             AddLog(string.Format("Fogueos actuales: {0}", next));
+        }
+
+        private static string GetPickupLabel(PickupObject po)
+        {
+            if (po == null) return "N/D";
+            string display = null;
+            try { display = po.EncounterNameOrDisplayName; } catch { }
+            if (string.IsNullOrEmpty(display))
+            {
+                try { display = po.DisplayName; } catch { }
+            }
+            if (string.IsNullOrEmpty(display) && po.gameObject != null)
+            {
+                display = po.gameObject.name;
+            }
+            if (string.IsNullOrEmpty(display))
+            {
+                display = "id_" + po.PickupObjectId;
+            }
+            return display.Trim();
+        }
+
+        private void ShowInventory(PlayerController player)
+        {
+            if (player == null)
+            {
+                AddLog("No hay jugador activo.");
+                return;
+            }
+
+            string hpTxt = "N/D";
+            string armorTxt = "0";
+            if (player.healthHaver != null)
+            {
+                hpTxt = string.Format("{0:0.#}/{1:0.#}", player.healthHaver.GetCurrentHealth(), player.healthHaver.GetMaxHealth());
+                armorTxt = string.Format("{0:0.#}", player.healthHaver.Armor);
+            }
+            int keys = (player.carriedConsumables != null) ? player.carriedConsumables.KeyBullets : 0;
+            int money = (player.carriedConsumables != null) ? player.carriedConsumables.Currency : 0;
+            AddLog(string.Format("=== EQUIPO ACTUAL | Salud: {0} | Arm: {1} | Fogueos: {2} | Llaves: {3} | $: {4} ===", hpTxt, armorTxt, player.Blanks, keys, money));
+
+            // Armas
+            List<Gun> guns = (player.inventory != null) ? player.inventory.AllGuns : null;
+            Gun currentGun = (player.inventory != null) ? player.inventory.CurrentGun : null;
+            int gunCount = (guns != null) ? guns.Count : 0;
+            AddLog(string.Format("ARMAS ({0}):", gunCount));
+            if (guns != null && guns.Count > 0)
+            {
+                for (int i = 0; i < guns.Count; i++)
+                {
+                    Gun g = guns[i];
+                    if (g == null) continue;
+                    string marker = (g == currentGun) ? "*" : " ";
+                    string ammoTxt = g.InfiniteAmmo ? "infinita" : string.Format("{0}/{1}", g.CurrentAmmo, g.AdjustedMaxAmmo);
+                    AddLog(string.Format(" {0} [{1}] {2} ({3}) - municion: {4}", marker, g.PickupObjectId, GetPickupLabel(g), FormatQuality(g.quality), ammoTxt));
+                }
+            }
+            else
+            {
+                AddLog("  (ninguna)");
+            }
+
+            // Activos
+            List<PlayerItem> actives = player.activeItems;
+            int activeCount = (actives != null) ? actives.Count : 0;
+            AddLog(string.Format("OBJETOS ACTIVOS ({0}):", activeCount));
+            if (actives != null && actives.Count > 0)
+            {
+                for (int i = 0; i < actives.Count; i++)
+                {
+                    PlayerItem ai = actives[i];
+                    if (ai == null) continue;
+                    AddLog(string.Format("   [{0}] {1} ({2})", ai.PickupObjectId, GetPickupLabel(ai), FormatQuality(ai.quality)));
+                }
+            }
+            else
+            {
+                AddLog("  (ninguno)");
+            }
+
+            // Pasivos
+            List<PassiveItem> passives = player.passiveItems;
+            int passiveCount = (passives != null) ? passives.Count : 0;
+            AddLog(string.Format("OBJETOS PASIVOS ({0}):", passiveCount));
+            if (passives != null && passives.Count > 0)
+            {
+                for (int i = 0; i < passives.Count; i++)
+                {
+                    PassiveItem pi = passives[i];
+                    if (pi == null) continue;
+                    AddLog(string.Format("   [{0}] {1} ({2})", pi.PickupObjectId, GetPickupLabel(pi), FormatQuality(pi.quality)));
+                }
+            }
+            else
+            {
+                AddLog("  (ninguno)");
+            }
         }
 
         private void ClearInventory(PlayerController player, string mode)
@@ -1327,6 +1431,7 @@ namespace GungeonArmoryMod
             if (GUILayout.Button("+500 $", m_btnStyle)) { if (player != null) AddMoney(player, 500); else AddLog("No hay jugador activo."); }
             if (GUILayout.Button("+5 Fogueos", m_btnStyle)) { if (player != null) AddBlanks(player, 5); else AddLog("No hay jugador activo."); }
             if (GUILayout.Button("Mapa", m_autoRevealMap ? m_btnActiveStyle : m_btnStyle)) { RevealMap(false); }
+            if (GUILayout.Button("Equipo", m_btnStyle)) { m_tab = 0; if (player != null) ShowInventory(player); else AddLog("No hay jugador activo."); }
             GUILayout.EndHorizontal();
         }
 
@@ -1354,7 +1459,7 @@ namespace GungeonArmoryMod
             }
             GUILayout.EndHorizontal();
 
-            GUILayout.Label("Ejemplos: give bug boots  |  give drill  |  give 480  |  map  |  map on  |  infammo on", m_mutedStyle);
+            GUILayout.Label("Ejemplos: inv  |  give bug boots  |  give drill  |  give 480  |  map  |  map on  |  infammo on", m_mutedStyle);
 
             if (m_focusConsole)
             {
