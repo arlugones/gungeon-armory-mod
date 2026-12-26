@@ -13,7 +13,7 @@ namespace GungeonArmoryMod
     {
         public const string PluginGuid = "com.gungeon.armorymod";
         public const string PluginName = "Gungeon Armory Sandbox";
-        public const string PluginVersion = "1.0.4";
+        public const string PluginVersion = "1.0.5";
         private const string OverrideKey = "GungeonArmoryMod";
         private const KeyCode ToggleKey = KeyCode.F2;
         private const KeyCode SoftCursorKey = KeyCode.F3;
@@ -180,9 +180,13 @@ namespace GungeonArmoryMod
                         player.healthHaver.IsVulnerable = false;
                         player.healthHaver.PreventAllDamage = true;
                     }
-                    if (m_infAmmo && player.InfiniteAmmo != null && !player.InfiniteAmmo.HasOverride(OverrideKey))
+                    if (m_infAmmo)
                     {
-                        player.InfiniteAmmo.SetOverride(OverrideKey, true, null);
+                        if (player.InfiniteAmmo != null && !player.InfiniteAmmo.HasOverride(OverrideKey))
+                        {
+                            player.InfiniteAmmo.SetOverride(OverrideKey, true, null);
+                        }
+                        KeepWeaponsFull(player);
                     }
                 }
             }
@@ -193,6 +197,14 @@ namespace GungeonArmoryMod
             if (m_open)
             {
                 EnforceCursorFree();
+            }
+            if (m_infAmmo)
+            {
+                PlayerController player = GetPlayer();
+                if (player != null)
+                {
+                    KeepWeaponsFull(player);
+                }
             }
         }
 
@@ -962,6 +974,37 @@ namespace GungeonArmoryMod
             }
         }
 
+        private void KeepWeaponsFull(PlayerController player)
+        {
+            if (player == null || player.inventory == null || player.inventory.AllGuns == null)
+            {
+                return;
+            }
+            List<Gun> guns = player.inventory.AllGuns;
+            for (int i = 0; i < guns.Count; i++)
+            {
+                Gun g = guns[i];
+                if (g == null || g.LocalInfiniteAmmo)
+                {
+                    continue;
+                }
+                int max = g.AdjustedMaxAmmo;
+                if (max > 0 && g.CurrentAmmo < max)
+                {
+                    int lost = max - g.CurrentAmmo;
+                    g.CurrentAmmo = max;
+                    if (g.ClipCapacity > 0 && g.ClipShotsRemaining < g.ClipCapacity)
+                    {
+                        g.ClipShotsRemaining = Math.Min(g.ClipCapacity, g.ClipShotsRemaining + lost);
+                    }
+                    if (g.OnAmmoChanged != null)
+                    {
+                        try { g.OnAmmoChanged(player, g); } catch { }
+                    }
+                }
+            }
+        }
+
         private void RefillAmmo(PlayerController player)
         {
             if (player.inventory == null || player.inventory.AllGuns == null)
@@ -973,9 +1016,17 @@ namespace GungeonArmoryMod
             for (int i = 0; i < guns.Count; i++)
             {
                 Gun g = guns[i];
-                if (g != null && !g.InfiniteAmmo)
+                if (g != null && !g.LocalInfiniteAmmo && g.AdjustedMaxAmmo > 0)
                 {
-                    g.GainAmmo(99999);
+                    g.CurrentAmmo = g.AdjustedMaxAmmo;
+                    if (g.ClipCapacity > 0)
+                    {
+                        g.ClipShotsRemaining = g.ClipCapacity;
+                    }
+                    if (g.OnAmmoChanged != null)
+                    {
+                        try { g.OnAmmoChanged(player, g); } catch { }
+                    }
                     filled++;
                 }
             }
@@ -989,6 +1040,10 @@ namespace GungeonArmoryMod
             {
                 if (on) player.InfiniteAmmo.SetOverride(OverrideKey, true, null);
                 else player.InfiniteAmmo.RemoveOverride(OverrideKey);
+            }
+            if (on)
+            {
+                KeepWeaponsFull(player);
             }
             AddLog("Municion infinita: " + (on ? "ON" : "OFF"));
         }
