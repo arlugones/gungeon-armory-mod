@@ -13,7 +13,7 @@ namespace GungeonArmoryMod
     {
         public const string PluginGuid = "com.gungeon.armorymod";
         public const string PluginName = "Gungeon Armory Sandbox";
-        public const string PluginVersion = "1.0.3";
+        public const string PluginVersion = "1.0.4";
         private const string OverrideKey = "GungeonArmoryMod";
         private const KeyCode ToggleKey = KeyCode.F2;
         private const KeyCode SoftCursorKey = KeyCode.F3;
@@ -64,6 +64,7 @@ namespace GungeonArmoryMod
         private PlayerController m_inputLockedPlayer = null;
 
         private bool m_catalogBuilt = false;
+        private System.Random m_rng = new System.Random();
         private List<CatalogEntry> m_catalog = new List<CatalogEntry>();
         private Dictionary<int, CatalogEntry> m_catalogById = new Dictionary<int, CatalogEntry>();
 
@@ -703,6 +704,7 @@ namespace GungeonArmoryMod
                 AddLog("  heal                      - Cura toda la salud");
                 AddLog("  armor <n> | keys <n> | money <n> | blanks <n>");
                 AddLog("  inv / equipo / items      - Lista tus armas, objetos y recursos");
+                AddLog("  pack [clear]              - Da un pack aleatorio (S/A/B/C + recursos)");
                 AddLog("  map [on|off]              - Revela el mapa (o auto-revelado en cada piso)");
                 AddLog("  clear [guns|items|all]    - Limpia inventario");
                 return;
@@ -871,6 +873,13 @@ namespace GungeonArmoryMod
             if (cmd == "inv" || cmd == "inventory" || cmd == "equipo" || cmd == "items")
             {
                 ShowInventory(player);
+                return;
+            }
+
+            if (cmd == "pack" || cmd == "kit" || cmd == "random" || cmd == "loadout")
+            {
+                bool clearFirst = (argsRest.ToLowerInvariant() == "clear");
+                GiveRandomPack(player, clearFirst);
                 return;
             }
 
@@ -1163,6 +1172,192 @@ namespace GungeonArmoryMod
             }
         }
 
+        private bool IsValidRandomCandidate(CatalogEntry e, PlayerController player, List<int> pickedIds)
+        {
+            if (e == null) return false;
+            if (pickedIds.Contains(e.Id)) return false;
+            if (player != null && player.HasPickupID(e.Id)) return false;
+
+            PickupObject po = PickupObjectDatabase.GetById(e.Id);
+            if (po == null || po.gameObject == null) return false;
+            if (po.encounterTrackable == null) return false;
+            if (po.encounterTrackable.SuppressInInventory) return false;
+            if (po.encounterTrackable.journalData != null && po.encounterTrackable.journalData.SuppressInAmmonomicon) return false;
+            return true;
+        }
+
+        private List<CatalogEntry> PickRandomByQuality(PlayerController player, bool isGun, string quality, int count, List<int> pickedIds, ref int remainingActiveSlots)
+        {
+            List<CatalogEntry> pool = new List<CatalogEntry>();
+            for (int i = 0; i < m_catalog.Count; i++)
+            {
+                CatalogEntry e = m_catalog[i];
+                if (e.Quality != quality) continue;
+                if (isGun)
+                {
+                    if (e.Kind != PickupKind.Gun) continue;
+                }
+                else
+                {
+                    if (e.Kind == PickupKind.Gun) continue;
+                    if (e.Kind == PickupKind.Active && remainingActiveSlots <= 0) continue;
+                }
+                if (!IsValidRandomCandidate(e, player, pickedIds)) continue;
+                pool.Add(e);
+            }
+
+            // Mezcla Fisher-Yates
+            for (int i = pool.Count - 1; i > 0; i--)
+            {
+                int j = m_rng.Next(i + 1);
+                CatalogEntry tmp = pool[i];
+                pool[i] = pool[j];
+                pool[j] = tmp;
+            }
+
+            List<CatalogEntry> chosen = new List<CatalogEntry>();
+            for (int i = 0; i < pool.Count && chosen.Count < count; i++)
+            {
+                CatalogEntry e = pool[i];
+                if (!isGun && e.Kind == PickupKind.Active)
+                {
+                    if (remainingActiveSlots <= 0) continue;
+                    remainingActiveSlots--;
+                }
+                chosen.Add(e);
+                pickedIds.Add(e.Id);
+            }
+
+            // Si faltaron objetos por falta de ranuras activas, completar con pasivos
+            if (!isGun && chosen.Count < count)
+            {
+                for (int i = 0; i < pool.Count && chosen.Count < count; i++)
+                {
+                    CatalogEntry e = pool[i];
+                    if (e.Kind != PickupKind.Passive) continue;
+                    if (pickedIds.Contains(e.Id)) continue;
+                    chosen.Add(e);
+                    pickedIds.Add(e.Id);
+                }
+            }
+
+            return chosen;
+        }
+
+        private void GiveRandomPack(PlayerController player, bool clearFirst)
+        {
+            if (player == null)
+            {
+                AddLog("No hay jugador activo.");
+                return;
+            }
+            EnsureCatalog();
+            if (!m_catalogBuilt)
+            {
+                AddLog("El catalogo aun no esta listo.");
+                return;
+            }
+
+            if (clearFirst)
+            {
+                ClearInventory(player, "all");
+            }
+
+            int currentActives = (player.activeItems != null) ? player.activeItems.Count : 0;
+            int remainingActiveSlots = Math.Max(0, player.maxActiveItemsHeld - currentActives);
+            List<int> pickedIds = new List<int>();
+
+            string[] tiers = new string[] { "S", "A", "B", "C" };
+            int[] counts = new int[] { 1, 2, 2, 2 };
+
+            List<CatalogEntry> pickedGuns = new List<CatalogEntry>();
+            List<CatalogEntry> pickedItems = new List<CatalogEntry>();
+
+            for (int t = 0; t < tiers.Length; t++)
+            {
+                pickedGuns.AddRange(PickRandomByQuality(player, true, tiers[t], counts[t], pickedIds, ref remainingActiveSlots));
+            }
+            for (int t = 0; t < tiers.Length; t++)
+            {
+                pickedItems.AddRange(PickRandomByQuality(player, false, tiers[t], counts[t], pickedIds, ref remainingActiveSlots));
+            }
+
+            AddLog("=== PACK ALEATORIO ENTREGADO ===");
+            AddLog(string.Format("ARMAS ({0}):", pickedGuns.Count));
+            for (int i = 0; i < pickedGuns.Count; i++)
+            {
+                CatalogEntry e = pickedGuns[i];
+                PickupObject po = PickupObjectDatabase.GetById(e.Id);
+                if (po != null && po.gameObject != null)
+                {
+                    try
+                    {
+                        LootEngine.GivePrefabToPlayer(po.gameObject, player);
+                        AddLog(string.Format("  [{0}] {1} ({2})", e.Id, e.DisplayName, e.Quality));
+                    }
+                    catch (Exception ex)
+                    {
+                        AddLog(string.Format("  ERROR [{0}] {1}: {2}", e.Id, e.DisplayName, ex.Message));
+                    }
+                }
+            }
+
+            AddLog(string.Format("OBJETOS ({0}):", pickedItems.Count));
+            for (int i = 0; i < pickedItems.Count; i++)
+            {
+                CatalogEntry e = pickedItems[i];
+                PickupObject po = PickupObjectDatabase.GetById(e.Id);
+                if (po != null && po.gameObject != null)
+                {
+                    try
+                    {
+                        LootEngine.GivePrefabToPlayer(po.gameObject, player);
+                        AddLog(string.Format("  [{0}] {1} ({2} · {3})", e.Id, e.DisplayName, e.Quality, e.KindLabel));
+                    }
+                    catch (Exception ex)
+                    {
+                        AddLog(string.Format("  ERROR [{0}] {1}: {2}", e.Id, e.DisplayName, ex.Message));
+                    }
+                }
+            }
+
+            AddKeys(player, 5);
+            AddBlanks(player, 10);
+            AddArmor(player, 3);
+
+            if (player.ForceZeroHealthState)
+            {
+                AddArmor(player, 5);
+                AddLog("Personaje sin corazones: +5 contenedores convertidos en +5 armadura extra.");
+            }
+            else
+            {
+                try
+                {
+                    StatModifier hpMod = StatModifier.Create(PlayerStats.StatType.Health, StatModifier.ModifyMethod.ADDITIVE, 5f);
+                    if (player.ownerlessStatModifiers == null)
+                    {
+                        player.ownerlessStatModifiers = new List<StatModifier>();
+                    }
+                    player.ownerlessStatModifiers.Add(hpMod);
+                    if (player.stats != null)
+                    {
+                        player.stats.RecalculateStats(player, true, false);
+                    }
+                    if (player.healthHaver != null)
+                    {
+                        player.healthHaver.FullHeal();
+                    }
+                    AddLog("Contenedores de vida: +5 (salud restaurada al maximo).");
+                }
+                catch (Exception ex)
+                {
+                    AddLog("Error al anadir contenedores de vida: " + ex.Message);
+                    Logger.LogError(ex);
+                }
+            }
+        }
+
         private void ClearInventory(PlayerController player, string mode)
         {
             if (mode != "guns" && mode != "items" && mode != "all")
@@ -1432,6 +1627,7 @@ namespace GungeonArmoryMod
             if (GUILayout.Button("+5 Fogueos", m_btnStyle)) { if (player != null) AddBlanks(player, 5); else AddLog("No hay jugador activo."); }
             if (GUILayout.Button("Mapa", m_autoRevealMap ? m_btnActiveStyle : m_btnStyle)) { RevealMap(false); }
             if (GUILayout.Button("Equipo", m_btnStyle)) { m_tab = 0; if (player != null) ShowInventory(player); else AddLog("No hay jugador activo."); }
+            if (GUILayout.Button("Pack Aleat.", m_btnActiveStyle)) { m_tab = 0; if (player != null) GiveRandomPack(player, false); else AddLog("No hay jugador activo."); }
             GUILayout.EndHorizontal();
         }
 
@@ -1459,7 +1655,7 @@ namespace GungeonArmoryMod
             }
             GUILayout.EndHorizontal();
 
-            GUILayout.Label("Ejemplos: inv  |  give bug boots  |  give drill  |  give 480  |  map  |  map on  |  infammo on", m_mutedStyle);
+            GUILayout.Label("Ejemplos: pack  |  pack clear  |  inv  |  give 480  |  map  |  map on  |  infammo on", m_mutedStyle);
 
             if (m_focusConsole)
             {
