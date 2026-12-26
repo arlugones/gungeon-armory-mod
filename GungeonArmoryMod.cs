@@ -13,7 +13,7 @@ namespace GungeonArmoryMod
     {
         public const string PluginGuid = "com.gungeon.armorymod";
         public const string PluginName = "Gungeon Armory Sandbox";
-        public const string PluginVersion = "1.0.1";
+        public const string PluginVersion = "1.0.2";
         private const string OverrideKey = "GungeonArmoryMod";
         private const KeyCode ToggleKey = KeyCode.F2;
         private const KeyCode SoftCursorKey = KeyCode.F3;
@@ -58,6 +58,8 @@ namespace GungeonArmoryMod
 
         private bool m_godMode = false;
         private bool m_infAmmo = false;
+        private bool m_autoRevealMap = false;
+        private object m_lastDungeon = null;
         private PlayerController m_lastPlayer = null;
         private PlayerController m_inputLockedPlayer = null;
 
@@ -150,6 +152,16 @@ namespace GungeonArmoryMod
             if (m_open)
             {
                 EnforceCursorFree();
+            }
+
+            if (m_autoRevealMap && GameManager.HasInstance && GameManager.Instance != null)
+            {
+                object curDungeon = GameManager.Instance.Dungeon;
+                if (curDungeon != null && curDungeon != m_lastDungeon && Minimap.HasInstance && Minimap.Instance != null)
+                {
+                    m_lastDungeon = curDungeon;
+                    RevealMap(true);
+                }
             }
 
             PlayerController player = GetPlayer();
@@ -690,7 +702,31 @@ namespace GungeonArmoryMod
                 AddLog("  god [on|off]              - Alterna modo dios (sin dano)");
                 AddLog("  heal                      - Cura toda la salud");
                 AddLog("  armor <n> | keys <n> | money <n> | blanks <n>");
+                AddLog("  map [on|off]              - Revela el mapa (o auto-revelado en cada piso)");
                 AddLog("  clear [guns|items|all]    - Limpia inventario");
+                return;
+            }
+
+            if (cmd == "map" || cmd == "reveal")
+            {
+                if (argsRest.Length == 0)
+                {
+                    RevealMap(false);
+                }
+                else
+                {
+                    m_autoRevealMap = ParseToggle(argsRest, !m_autoRevealMap);
+                    if (m_autoRevealMap)
+                    {
+                        m_lastDungeon = (GameManager.HasInstance && GameManager.Instance != null) ? (object)GameManager.Instance.Dungeon : null;
+                        RevealMap(false);
+                        AddLog("Auto-revelar mapas: ON");
+                    }
+                    else
+                    {
+                        AddLog("Auto-revelar mapas: OFF");
+                    }
+                }
                 return;
             }
 
@@ -958,6 +994,31 @@ namespace GungeonArmoryMod
             {
                 player.healthHaver.FullHeal();
                 AddLog("Salud restaurada al maximo.");
+            }
+        }
+
+        private void RevealMap(bool silent)
+        {
+            if (!Minimap.HasInstance || Minimap.Instance == null)
+            {
+                if (!silent)
+                {
+                    AddLog("No hay minimapa activo en esta zona.");
+                }
+                return;
+            }
+            try
+            {
+                Minimap.Instance.RevealAllRooms(true);
+                AddLog("Mapa completo revelado (incluidas salas secretas).");
+            }
+            catch (Exception ex)
+            {
+                if (!silent)
+                {
+                    AddLog("Error al revelar el mapa: " + ex.Message);
+                }
+                Logger.LogError(ex);
             }
         }
 
@@ -1265,6 +1326,7 @@ namespace GungeonArmoryMod
             if (GUILayout.Button("+10 Llaves", m_btnStyle)) { if (player != null) AddKeys(player, 10); else AddLog("No hay jugador activo."); }
             if (GUILayout.Button("+500 $", m_btnStyle)) { if (player != null) AddMoney(player, 500); else AddLog("No hay jugador activo."); }
             if (GUILayout.Button("+5 Fogueos", m_btnStyle)) { if (player != null) AddBlanks(player, 5); else AddLog("No hay jugador activo."); }
+            if (GUILayout.Button("Mapa", m_autoRevealMap ? m_btnActiveStyle : m_btnStyle)) { RevealMap(false); }
             GUILayout.EndHorizontal();
         }
 
@@ -1292,7 +1354,7 @@ namespace GungeonArmoryMod
             }
             GUILayout.EndHorizontal();
 
-            GUILayout.Label("Ejemplos: give bug boots  |  give drill  |  give clown mask  |  give makeshift  |  spawn akey 1  |  infammo on", m_mutedStyle);
+            GUILayout.Label("Ejemplos: give bug boots  |  give drill  |  give 480  |  map  |  map on  |  infammo on", m_mutedStyle);
 
             if (m_focusConsole)
             {
