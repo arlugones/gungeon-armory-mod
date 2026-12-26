@@ -21,5 +21,5 @@ if ($RemoveBepInEx) {
   }
   Write-Host "BepInEx eliminado completamente de $GameDir."
 } else {
-  Write-Host "Para eliminar tambien BepInEx, ejecuta: .\mod\uninstall.ps1 -RemoveBepInEx"
+  Write-Host "Para eliminar tambien BepInEx, ejecuta: .\uninstall.ps1 -RemoveBepInEx"
 }

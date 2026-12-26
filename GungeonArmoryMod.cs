@@ -13,7 +13,7 @@ namespace GungeonArmoryMod
     {
         public const string PluginGuid = "com.gungeon.armorymod";
         public const string PluginName = "Gungeon Armory Sandbox";
-        public const string PluginVersion = "1.0.5";
+        public const string PluginVersion = "1.0.6";
         private const string OverrideKey = "GungeonArmoryMod";
         private const KeyCode ToggleKey = KeyCode.F2;
         private const KeyCode SoftCursorKey = KeyCode.F3;
@@ -715,7 +715,7 @@ namespace GungeonArmoryMod
                 AddLog("  god [on|off]              - Alterna modo dios (sin dano)");
                 AddLog("  heal                      - Cura toda la salud");
                 AddLog("  armor <n> | keys <n> | money <n> | blanks <n>");
-                AddLog("  inv / equipo / items      - Lista tus armas, objetos y recursos");
+                AddLog("  inv / equipo / items      - Lista armas, objetos, recursos y maldicion");
                 AddLog("  pack [clear]              - Da un pack aleatorio (S/A/B/C + recursos)");
                 AddLog("  map [on|off]              - Revela el mapa (o auto-revelado en cada piso)");
                 AddLog("  clear [guns|items|all]    - Limpia inventario");
@@ -1150,6 +1150,70 @@ namespace GungeonArmoryMod
             return display.Trim();
         }
 
+        private static float SumCurse(StatModifier[] mods)
+        {
+            if (mods == null) return 0f;
+            float total = 0f;
+            for (int i = 0; i < mods.Length; i++)
+            {
+                StatModifier m = mods[i];
+                if (m != null && m.statToBoost == PlayerStats.StatType.Curse && m.modifyType == StatModifier.ModifyMethod.ADDITIVE)
+                {
+                    total += m.amount;
+                }
+            }
+            return total;
+        }
+
+        private static float SumCurse(List<StatModifier> mods)
+        {
+            if (mods == null) return 0f;
+            float total = 0f;
+            for (int i = 0; i < mods.Count; i++)
+            {
+                StatModifier m = mods[i];
+                if (m != null && m.statToBoost == PlayerStats.StatType.Curse && m.modifyType == StatModifier.ModifyMethod.ADDITIVE)
+                {
+                    total += m.amount;
+                }
+            }
+            return total;
+        }
+
+        private static float GetGunCurse(Gun g, out float passiveCurse, out float heldCurse)
+        {
+            passiveCurse = 0f;
+            heldCurse = 0f;
+            if (g == null) return 0f;
+            passiveCurse = SumCurse(g.passiveStatModifiers);
+            heldCurse = SumCurse(g.currentGunStatModifiers);
+            return passiveCurse + heldCurse;
+        }
+
+        private static float GetPassiveCurse(PassiveItem pi)
+        {
+            if (pi == null) return 0f;
+            float total = SumCurse(pi.passiveStatModifiers);
+            BasicStatPickup bsp = pi as BasicStatPickup;
+            if (bsp != null)
+            {
+                total += SumCurse(bsp.modifiers);
+            }
+            return total;
+        }
+
+        private static float GetActiveCurse(PlayerItem ai)
+        {
+            if (ai == null) return 0f;
+            return SumCurse(ai.passiveStatModifiers);
+        }
+
+        private static string FormatSigned(float v)
+        {
+            string s = v.ToString("0.##", CultureInfo.InvariantCulture);
+            return (v > 0f) ? ("+" + s) : s;
+        }
+
         private void ShowInventory(PlayerController player)
         {
             if (player == null)
@@ -1167,7 +1231,11 @@ namespace GungeonArmoryMod
             }
             int keys = (player.carriedConsumables != null) ? player.carriedConsumables.KeyBullets : 0;
             int money = (player.carriedConsumables != null) ? player.carriedConsumables.Currency : 0;
-            AddLog(string.Format("=== EQUIPO ACTUAL | Salud: {0} | Arm: {1} | Fogueos: {2} | Llaves: {3} | $: {4} ===", hpTxt, armorTxt, player.Blanks, keys, money));
+            float totalCurse = (player.stats != null) ? player.stats.GetStatValue(PlayerStats.StatType.Curse) : 0f;
+            int totalCurseInt = PlayerStats.GetTotalCurse();
+            float invCurseSum = 0f;
+
+            AddLog(string.Format("=== EQUIPO ACTUAL | Salud: {0} | Arm: {1} | Fogueos: {2} | Llaves: {3} | $: {4} | Maldicion: {5} ===", hpTxt, armorTxt, player.Blanks, keys, money, totalCurse.ToString("0.##", CultureInfo.InvariantCulture)));
 
             // Armas
             List<Gun> guns = (player.inventory != null) ? player.inventory.AllGuns : null;
@@ -1182,7 +1250,27 @@ namespace GungeonArmoryMod
                     if (g == null) continue;
                     string marker = (g == currentGun) ? "*" : " ";
                     string ammoTxt = g.InfiniteAmmo ? "infinita" : string.Format("{0}/{1}", g.CurrentAmmo, g.AdjustedMaxAmmo);
-                    AddLog(string.Format(" {0} [{1}] {2} ({3}) - municion: {4}", marker, g.PickupObjectId, GetPickupLabel(g), FormatQuality(g.quality), ammoTxt));
+                    float passiveCurse;
+                    float heldCurse;
+                    float gunCurse = GetGunCurse(g, out passiveCurse, out heldCurse);
+                    invCurseSum += passiveCurse;
+                    if (g == currentGun)
+                    {
+                        invCurseSum += heldCurse;
+                    }
+                    string curseTag = "";
+                    if (Math.Abs(gunCurse) > 0.001f)
+                    {
+                        if (Math.Abs(heldCurse) > 0.001f && Math.Abs(passiveCurse) < 0.001f)
+                        {
+                            curseTag = string.Format(" [MALDICION {0} al empuñar]", FormatSigned(heldCurse));
+                        }
+                        else
+                        {
+                            curseTag = string.Format(" [MALDICION {0}]", FormatSigned(gunCurse));
+                        }
+                    }
+                    AddLog(string.Format(" {0} [{1}] {2} ({3}) - municion: {4}{5}", marker, g.PickupObjectId, GetPickupLabel(g), FormatQuality(g.quality), ammoTxt, curseTag));
                 }
             }
             else
@@ -1200,7 +1288,10 @@ namespace GungeonArmoryMod
                 {
                     PlayerItem ai = actives[i];
                     if (ai == null) continue;
-                    AddLog(string.Format("   [{0}] {1} ({2})", ai.PickupObjectId, GetPickupLabel(ai), FormatQuality(ai.quality)));
+                    float ac = GetActiveCurse(ai);
+                    invCurseSum += ac;
+                    string curseTag = (Math.Abs(ac) > 0.001f) ? string.Format(" [MALDICION {0}]", FormatSigned(ac)) : "";
+                    AddLog(string.Format("   [{0}] {1} ({2}){3}", ai.PickupObjectId, GetPickupLabel(ai), FormatQuality(ai.quality), curseTag));
                 }
             }
             else
@@ -1218,13 +1309,24 @@ namespace GungeonArmoryMod
                 {
                     PassiveItem pi = passives[i];
                     if (pi == null) continue;
-                    AddLog(string.Format("   [{0}] {1} ({2})", pi.PickupObjectId, GetPickupLabel(pi), FormatQuality(pi.quality)));
+                    float pc = GetPassiveCurse(pi);
+                    invCurseSum += pc;
+                    string curseTag = (Math.Abs(pc) > 0.001f) ? string.Format(" [MALDICION {0}]", FormatSigned(pc)) : "";
+                    AddLog(string.Format("   [{0}] {1} ({2}){3}", pi.PickupObjectId, GetPickupLabel(pi), FormatQuality(pi.quality), curseTag));
                 }
             }
             else
             {
                 AddLog("  (ninguno)");
             }
+
+            float otherCurse = totalCurse - invCurseSum;
+            if (Math.Abs(otherCurse) > 0.01f)
+            {
+                AddLog(string.Format("OTRA MALDICION (altares/robos/especias): {0}", FormatSigned(otherCurse)));
+            }
+            string jammedWarn = (totalCurseInt >= 10) ? " [!] LORD OF THE JAMMED ACTIVO" : "";
+            AddLog(string.Format("MALDICION TOTAL: {0} (entero: {1}){2}", totalCurse.ToString("0.##", CultureInfo.InvariantCulture), totalCurseInt, jammedWarn));
         }
 
         private bool IsValidRandomCandidate(CatalogEntry e, PlayerController player, List<int> pickedIds)
