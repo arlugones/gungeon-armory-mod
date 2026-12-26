@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using BepInEx;
 using UnityEngine;
@@ -12,11 +13,16 @@ namespace GungeonArmoryMod
     {
         public const string PluginGuid = "com.gungeon.armorymod";
         public const string PluginName = "Gungeon Armory Sandbox";
-        public const string PluginVersion = "1.0.0";
+        public const string PluginVersion = "1.0.1";
         private const string OverrideKey = "GungeonArmoryMod";
         private const KeyCode ToggleKey = KeyCode.F2;
+        private const KeyCode SoftCursorKey = KeyCode.F3;
+        private const int WindowId = 94821;
         private const int MaxLogLines = 120;
         private const int MaxVisualRows = 100;
+
+        [DllImport("user32.dll")]
+        private static extern bool ClipCursor(IntPtr lpRect);
 
         private enum PickupKind
         {
@@ -43,6 +49,10 @@ namespace GungeonArmoryMod
         private bool m_pausedByUs = false;
         private float m_savedTimeScale = 1f;
         private bool m_savedCursorVisible = false;
+        private CursorLockMode m_savedLockState = CursorLockMode.None;
+        private bool m_drawSoftCursor = false;
+        private List<GameCursorController> m_disabledCursors = new List<GameCursorController>();
+        private List<dfInputManager> m_disabledDfInputs = new List<dfInputManager>();
         private bool m_focusConsole = false;
         private int m_tab = 0; // 0 = CONSOLA, 1 = BUSCADOR VISUAL
 
@@ -132,6 +142,15 @@ namespace GungeonArmoryMod
             {
                 ClosePanel();
             }
+            else if (m_open && Input.GetKeyDown(SoftCursorKey))
+            {
+                m_drawSoftCursor = !m_drawSoftCursor;
+            }
+
+            if (m_open)
+            {
+                EnforceCursorFree();
+            }
 
             PlayerController player = GetPlayer();
             if (player != null)
@@ -156,12 +175,103 @@ namespace GungeonArmoryMod
             }
         }
 
+        private void LateUpdate()
+        {
+            if (m_open)
+            {
+                EnforceCursorFree();
+            }
+        }
+
+        private void ReleaseWin32Clip()
+        {
+            try
+            {
+                ClipCursor(IntPtr.Zero);
+            }
+            catch
+            {
+            }
+        }
+
+        private void EnforceCursorFree()
+        {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+            ReleaseWin32Clip();
+
+            GameCursorController[] cursors = UnityEngine.Object.FindObjectsOfType<GameCursorController>();
+            for (int i = 0; i < cursors.Length; i++)
+            {
+                GameCursorController cc = cursors[i];
+                if (cc != null && cc.enabled)
+                {
+                    try { cc.ToggleClip(false); } catch { }
+                    cc.enabled = false;
+                    if (!m_disabledCursors.Contains(cc))
+                    {
+                        m_disabledCursors.Add(cc);
+                    }
+                }
+            }
+        }
+
+        private void UnlockCursorForMod()
+        {
+            m_disabledCursors.Clear();
+            m_disabledDfInputs.Clear();
+
+            try
+            {
+                if (GameCursorController.CursorOverride != null)
+                {
+                    GameCursorController.CursorOverride.SetOverride(OverrideKey, true, null);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("CursorOverride fallo: " + ex.Message);
+            }
+
+            GameCursorController[] cursors = UnityEngine.Object.FindObjectsOfType<GameCursorController>();
+            for (int i = 0; i < cursors.Length; i++)
+            {
+                GameCursorController cc = cursors[i];
+                if (cc != null && cc.enabled)
+                {
+                    try { cc.ToggleClip(false); } catch { }
+                    cc.enabled = false;
+                    m_disabledCursors.Add(cc);
+                }
+            }
+
+            dfInputManager[] dfInputs = UnityEngine.Object.FindObjectsOfType<dfInputManager>();
+            for (int i = 0; i < dfInputs.Length; i++)
+            {
+                dfInputManager dim = dfInputs[i];
+                if (dim != null && dim.enabled)
+                {
+                    dim.UseMouse = false;
+                    dim.enabled = false;
+                    m_disabledDfInputs.Add(dim);
+                }
+            }
+
+            ReleaseWin32Clip();
+            try { Cursor.SetCursor(null, Vector2.zero, CursorMode.Auto); } catch { }
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+
+            Logger.LogInfo(string.Format("Cursor liberado: {0} GameCursorController y {1} dfInputManager pausados.", m_disabledCursors.Count, m_disabledDfInputs.Count));
+        }
+
         private void OpenPanel()
         {
             m_open = true;
             m_focusConsole = (m_tab == 0);
+            m_savedLockState = Cursor.lockState;
             m_savedCursorVisible = Cursor.visible;
-            Cursor.visible = true;
+            UnlockCursorForMod();
 
             EnsureCatalog();
 
@@ -189,12 +299,44 @@ namespace GungeonArmoryMod
 
         private void ClosePanel()
         {
-            if (!m_open && !m_pausedByUs && m_inputLockedPlayer == null)
+            if (!m_open && !m_pausedByUs && m_inputLockedPlayer == null && m_disabledCursors.Count == 0 && m_disabledDfInputs.Count == 0)
             {
                 return;
             }
 
             m_open = false;
+
+            try
+            {
+                if (GameCursorController.CursorOverride != null)
+                {
+                    GameCursorController.CursorOverride.RemoveOverride(OverrideKey);
+                }
+            }
+            catch
+            {
+            }
+
+            for (int i = 0; i < m_disabledCursors.Count; i++)
+            {
+                GameCursorController cc = m_disabledCursors[i];
+                if (cc != null)
+                {
+                    cc.enabled = true;
+                }
+            }
+            m_disabledCursors.Clear();
+
+            for (int i = 0; i < m_disabledDfInputs.Count; i++)
+            {
+                dfInputManager dim = m_disabledDfInputs[i];
+                if (dim != null)
+                {
+                    dim.UseMouse = true;
+                    dim.enabled = true;
+                }
+            }
+            m_disabledDfInputs.Clear();
 
             if (m_inputLockedPlayer != null)
             {
@@ -215,6 +357,7 @@ namespace GungeonArmoryMod
                 m_pausedByUs = false;
             }
 
+            Cursor.lockState = m_savedLockState;
             Cursor.visible = m_savedCursorVisible;
         }
 
@@ -986,6 +1129,10 @@ namespace GungeonArmoryMod
             }
             InitStyles();
 
+            GUI.depth = -10000;
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+
             // Ajustar ventana si la pantalla es más pequeña
             float maxW = Math.Max(420f, Screen.width - 20f);
             float maxH = Math.Max(320f, Screen.height - 20f);
@@ -1028,7 +1175,17 @@ namespace GungeonArmoryMod
                 }
             }
 
-            m_windowRect = GUI.Window(94821, m_windowRect, DrawWindow, "", m_windowStyle);
+            m_windowRect = GUI.Window(WindowId, m_windowRect, DrawWindow, "", m_windowStyle);
+            GUI.BringWindowToFront(WindowId);
+
+            if (m_drawSoftCursor && Event.current != null && Event.current.type == EventType.Repaint && m_texGold != null && m_texBg != null)
+            {
+                Vector2 mp = Event.current.mousePosition;
+                GUI.DrawTexture(new Rect(mp.x - 7f, mp.y - 2f, 14f, 4f), m_texBg);
+                GUI.DrawTexture(new Rect(mp.x - 2f, mp.y - 7f, 4f, 14f), m_texBg);
+                GUI.DrawTexture(new Rect(mp.x - 6f, mp.y - 1f, 12f, 2f), m_texGold);
+                GUI.DrawTexture(new Rect(mp.x - 1f, mp.y - 6f, 2f, 12f), m_texGold);
+            }
         }
 
         private void DrawWindow(int windowId)
@@ -1036,6 +1193,10 @@ namespace GungeonArmoryMod
             // Cabecera
             GUILayout.BeginHorizontal(m_headerStyle);
             GUILayout.Label("AMMONOMICON SANDBOX · Enter the Gungeon", m_headerStyle, GUILayout.ExpandWidth(true));
+            if (GUILayout.Button(m_drawSoftCursor ? "Cursor: ON (F3)" : "Cursor (F3)", m_drawSoftCursor ? m_btnActiveStyle : m_btnStyle, GUILayout.Width(112f), GUILayout.Height(24f)))
+            {
+                m_drawSoftCursor = !m_drawSoftCursor;
+            }
             bool newPause = GUILayout.Toggle(m_pauseWhenOpen, " Pausar al abrir", m_labelStyle, GUILayout.Width(130f));
             if (newPause != m_pauseWhenOpen)
             {
@@ -1089,7 +1250,7 @@ namespace GungeonArmoryMod
                 DrawVisualTab();
             }
 
-            GUI.DragWindow(new Rect(0f, 0f, m_windowRect.width - 180f, 38f));
+            GUI.DragWindow(new Rect(0f, 0f, m_windowRect.width - 300f, 38f));
         }
 
         private void DrawQuickBar()
@@ -1135,6 +1296,7 @@ namespace GungeonArmoryMod
 
             if (m_focusConsole)
             {
+                GUI.FocusWindow(WindowId);
                 GUI.FocusControl("GungeonConsoleInput");
                 m_focusConsole = false;
             }
