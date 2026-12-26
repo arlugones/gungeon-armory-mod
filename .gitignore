@@ -1,0 +1,11 @@
+# Third-party downloads and build artifacts
+cache/
+dist/
+*.dll
+*.zip
+*.pdb
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
