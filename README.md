@@ -57,7 +57,7 @@ node build-and-install.mjs
 
 El script compila `GungeonArmoryMod.cs` en `dist\GungeonArmoryMod.dll` y lo copia a `<ETG_DIR>\BepInEx\plugins\GungeonArmoryMod.dll`.
 
-Al abrir el juego, puedes confirmar que el plugin cargó revisando `<ETG_DIR>\BepInEx\LogOutput.log` (`Gungeon Armory Sandbox v1.0.7 cargado`).
+Al abrir el juego, puedes confirmar que el plugin cargó revisando `<ETG_DIR>\BepInEx\LogOutput.log` (`Gungeon Armory Sandbox v1.0.8 cargado`).
 
 ## Desinstalación
 
@@ -85,6 +85,7 @@ Si tu juego está en otra ruta, pasa `-GameDir "RUTA\A\EnterTheGungeon"`.
 - **`v1.0.5`**: Corrección de `infammo` y `ammo` para armas de haz que consumen munición mediante `LoseAmmo` (como *Mourning Star*).
 - **`v1.0.6`**: Desglose de maldición por arma/objeto, maldición total y aviso de *Lord of the Jammed* en `inv`, además de rutas portables en `build-and-install.mjs` y documentación en `README.md`.
 - **`v1.0.7`**: Comandos `cleanse`/`purify` y `curse [0|-n|+n|valor]` más botón rápido `Purificar` (reorganizado en 2 filas) para quitar o ajustar maldición sin altares y eliminar a *Lord of the Jammed* si baja de `10`.
+- **`v1.0.8`**: Aislamiento completo de entrada (`BraveInput`, `GungeonActions`, `SetInputOverride`, `SuppressThisClick`, `FlushAll` y guardia de 4 frames tras cerrar) para evitar que pulsar `Ejecutar` o cualquier botón del panel dispare armas en la habitación.
 
 ## Licencia
 

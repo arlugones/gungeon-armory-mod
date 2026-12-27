@@ -13,7 +13,7 @@ namespace GungeonArmoryMod
     {
         public const string PluginGuid = "com.gungeon.armorymod";
         public const string PluginName = "Gungeon Armory Sandbox";
-        public const string PluginVersion = "1.0.7";
+        public const string PluginVersion = "1.0.8";
         private const string OverrideKey = "GungeonArmoryMod";
         private const KeyCode ToggleKey = KeyCode.F2;
         private const KeyCode SoftCursorKey = KeyCode.F3;
@@ -61,7 +61,10 @@ namespace GungeonArmoryMod
         private bool m_autoRevealMap = false;
         private object m_lastDungeon = null;
         private PlayerController m_lastPlayer = null;
-        private PlayerController m_inputLockedPlayer = null;
+        private List<PlayerController> m_inputLockedPlayers = new List<PlayerController>();
+        private List<BraveInput> m_disabledBraveInputs = new List<BraveInput>();
+        private List<GungeonActions> m_disabledActionSets = new List<GungeonActions>();
+        private int m_postCloseGuardFrames = 0;
         private StatModifier m_curseMod = null;
 
         private bool m_catalogBuilt = false;
@@ -111,6 +114,7 @@ namespace GungeonArmoryMod
         private void OnDestroy()
         {
             ClosePanel();
+            ReleaseLockedPlayers();
             DestroyTex(m_texBg);
             DestroyTex(m_texPanel);
             DestroyTex(m_texHeader);
@@ -154,6 +158,19 @@ namespace GungeonArmoryMod
             if (m_open)
             {
                 EnforceCursorFree();
+                EnforceGameInputLocked();
+            }
+            else if (m_postCloseGuardFrames > 0)
+            {
+                FlushAllGameInputs(true);
+                if (!Input.GetMouseButton(0) && !Input.GetMouseButton(1))
+                {
+                    m_postCloseGuardFrames--;
+                }
+                if (m_postCloseGuardFrames <= 0)
+                {
+                    ReleaseLockedPlayers();
+                }
             }
 
             if (m_autoRevealMap && GameManager.HasInstance && GameManager.Instance != null)
@@ -198,6 +215,11 @@ namespace GungeonArmoryMod
             if (m_open)
             {
                 EnforceCursorFree();
+                FlushAllGameInputs(true);
+            }
+            else if (m_postCloseGuardFrames > 0)
+            {
+                FlushAllGameInputs(true);
             }
             if (m_infAmmo)
             {
@@ -291,9 +313,205 @@ namespace GungeonArmoryMod
             Logger.LogInfo(string.Format("Cursor liberado: {0} GameCursorController y {1} dfInputManager pausados.", m_disabledCursors.Count, m_disabledDfInputs.Count));
         }
 
+        private void LockPlayerInput(PlayerController p)
+        {
+            if (p == null)
+            {
+                return;
+            }
+            try
+            {
+                p.SetInputOverride(OverrideKey);
+                p.SuppressThisClick = true;
+                p.WasPausedThisFrame = true;
+                if (!m_inputLockedPlayers.Contains(p))
+                {
+                    m_inputLockedPlayers.Add(p);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("SetInputOverride fallo: " + ex.Message);
+            }
+        }
+
+        private void CeasePlayerWeapons(PlayerController p)
+        {
+            if (p == null)
+            {
+                return;
+            }
+            try
+            {
+                Gun g = p.CurrentGun;
+                if (g != null && (g.IsFiring || g.IsCharging))
+                {
+                    g.CeaseAttack(false, null);
+                }
+                Gun g2 = p.CurrentSecondaryGun;
+                if (g2 != null && (g2.IsFiring || g2.IsCharging))
+                {
+                    g2.CeaseAttack(false, null);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private void EnforceGameInputLocked()
+        {
+            bool lockedAny = false;
+            if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.AllPlayers != null)
+            {
+                PlayerController[] players = GameManager.Instance.AllPlayers;
+                for (int i = 0; i < players.Length; i++)
+                {
+                    if (players[i] != null)
+                    {
+                        LockPlayerInput(players[i]);
+                        lockedAny = true;
+                    }
+                }
+            }
+            if (!lockedAny)
+            {
+                PlayerController primary = GetPlayer();
+                if (primary != null)
+                {
+                    LockPlayerInput(primary);
+                }
+            }
+
+            BraveInput[] inputs = UnityEngine.Object.FindObjectsOfType<BraveInput>();
+            for (int i = 0; i < inputs.Length; i++)
+            {
+                BraveInput bi = inputs[i];
+                if (bi == null)
+                {
+                    continue;
+                }
+                try { bi.Flush(); } catch { }
+                GungeonActions actions = null;
+                try { actions = bi.ActiveActions; } catch { }
+                if (actions != null)
+                {
+                    try { actions.ClearInputState(); } catch { }
+                    if (actions.Enabled)
+                    {
+                        actions.Enabled = false;
+                        if (!m_disabledActionSets.Contains(actions))
+                        {
+                            m_disabledActionSets.Add(actions);
+                        }
+                    }
+                }
+                if (bi.enabled)
+                {
+                    bi.enabled = false;
+                    if (!m_disabledBraveInputs.Contains(bi))
+                    {
+                        m_disabledBraveInputs.Add(bi);
+                    }
+                }
+            }
+
+            FlushAllGameInputs(true);
+        }
+
+        private void FlushAllGameInputs(bool suppressClick)
+        {
+            try { BraveInput.FlushAll(); } catch { }
+            try
+            {
+                BraveInput.ConsumeAllAcrossInstances(GungeonActions.GungeonActionType.Shoot);
+                BraveInput.ConsumeAllAcrossInstances(GungeonActions.GungeonActionType.Blank);
+                BraveInput.ConsumeAllAcrossInstances(GungeonActions.GungeonActionType.UseItem);
+                BraveInput.ConsumeAllAcrossInstances(GungeonActions.GungeonActionType.Reload);
+                BraveInput.ConsumeAllAcrossInstances(GungeonActions.GungeonActionType.DodgeRoll);
+                BraveInput.ConsumeAllAcrossInstances(GungeonActions.GungeonActionType.Interact);
+            }
+            catch
+            {
+            }
+
+            for (int i = 0; i < m_disabledActionSets.Count; i++)
+            {
+                GungeonActions actions = m_disabledActionSets[i];
+                if (actions != null)
+                {
+                    try { actions.ClearInputState(); } catch { }
+                }
+            }
+
+            if (suppressClick)
+            {
+                bool touchedAny = false;
+                if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.AllPlayers != null)
+                {
+                    PlayerController[] players = GameManager.Instance.AllPlayers;
+                    for (int i = 0; i < players.Length; i++)
+                    {
+                        PlayerController p = players[i];
+                        if (p != null)
+                        {
+                            try
+                            {
+                                p.SuppressThisClick = true;
+                                p.WasPausedThisFrame = true;
+                                touchedAny = true;
+                            }
+                            catch
+                            {
+                            }
+                        }
+                    }
+                }
+                if (!touchedAny)
+                {
+                    PlayerController primary = GetPlayer();
+                    if (primary != null)
+                    {
+                        try
+                        {
+                            primary.SuppressThisClick = true;
+                            primary.WasPausedThisFrame = true;
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+            }
+        }
+
+        private void ReleaseLockedPlayers()
+        {
+            for (int i = 0; i < m_inputLockedPlayers.Count; i++)
+            {
+                PlayerController p = m_inputLockedPlayers[i];
+                if (p != null)
+                {
+                    try
+                    {
+                        p.SuppressThisClick = true;
+                        p.WasPausedThisFrame = true;
+                        p.ClearInputOverride(OverrideKey);
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.LogWarning("ClearInputOverride fallo: " + ex.Message);
+                    }
+                }
+            }
+            m_inputLockedPlayers.Clear();
+            m_postCloseGuardFrames = 0;
+        }
+
         private void OpenPanel()
         {
             m_open = true;
+            m_postCloseGuardFrames = 0;
             m_focusConsole = (m_tab == 0);
             m_savedLockState = Cursor.lockState;
             m_savedCursorVisible = Cursor.visible;
@@ -301,19 +519,29 @@ namespace GungeonArmoryMod
 
             EnsureCatalog();
 
-            PlayerController player = GetPlayer();
-            if (player != null)
+            bool ceasedAny = false;
+            if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.AllPlayers != null)
             {
-                try
+                PlayerController[] players = GameManager.Instance.AllPlayers;
+                for (int i = 0; i < players.Length; i++)
                 {
-                    player.SetInputOverride(OverrideKey);
-                    m_inputLockedPlayer = player;
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogWarning("SetInputOverride fallo: " + ex.Message);
+                    if (players[i] != null)
+                    {
+                        CeasePlayerWeapons(players[i]);
+                        ceasedAny = true;
+                    }
                 }
             }
+            if (!ceasedAny)
+            {
+                PlayerController primary = GetPlayer();
+                if (primary != null)
+                {
+                    CeasePlayerWeapons(primary);
+                }
+            }
+
+            EnforceGameInputLocked();
 
             if (m_pauseWhenOpen)
             {
@@ -325,12 +553,14 @@ namespace GungeonArmoryMod
 
         private void ClosePanel()
         {
-            if (!m_open && !m_pausedByUs && m_inputLockedPlayer == null && m_disabledCursors.Count == 0 && m_disabledDfInputs.Count == 0)
+            if (!m_open && !m_pausedByUs && m_inputLockedPlayers.Count == 0 && m_disabledCursors.Count == 0 && m_disabledDfInputs.Count == 0 && m_disabledBraveInputs.Count == 0 && m_disabledActionSets.Count == 0)
             {
                 return;
             }
 
             m_open = false;
+
+            FlushAllGameInputs(true);
 
             try
             {
@@ -364,17 +594,37 @@ namespace GungeonArmoryMod
             }
             m_disabledDfInputs.Clear();
 
-            if (m_inputLockedPlayer != null)
+            for (int i = 0; i < m_disabledActionSets.Count; i++)
             {
-                try
+                GungeonActions actions = m_disabledActionSets[i];
+                if (actions != null)
                 {
-                    m_inputLockedPlayer.ClearInputOverride(OverrideKey);
+                    try { actions.ClearInputState(); } catch { }
+                    actions.Enabled = true;
                 }
-                catch (Exception ex)
+            }
+            m_disabledActionSets.Clear();
+
+            for (int i = 0; i < m_disabledBraveInputs.Count; i++)
+            {
+                BraveInput bi = m_disabledBraveInputs[i];
+                if (bi != null)
                 {
-                    Logger.LogWarning("ClearInputOverride fallo: " + ex.Message);
+                    try { bi.Flush(); } catch { }
+                    bi.enabled = true;
                 }
-                m_inputLockedPlayer = null;
+            }
+            m_disabledBraveInputs.Clear();
+
+            FlushAllGameInputs(true);
+
+            if (m_inputLockedPlayers.Count > 0)
+            {
+                m_postCloseGuardFrames = 4;
+            }
+            else
+            {
+                m_postCloseGuardFrames = 0;
             }
 
             if (m_pausedByUs)
@@ -696,6 +946,7 @@ namespace GungeonArmoryMod
             m_history.Add(line);
             m_historyIndex = -1;
             AddLog("> " + line);
+            FlushAllGameInputs(true);
 
             string[] tokens = line.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
             if (tokens.Length == 0)
@@ -1845,6 +2096,16 @@ namespace GungeonArmoryMod
             m_windowRect = GUI.Window(WindowId, m_windowRect, DrawWindow, "", m_windowStyle);
             GUI.BringWindowToFront(WindowId);
 
+            if (Event.current != null && m_windowRect.Contains(Event.current.mousePosition))
+            {
+                EventType et = Event.current.type;
+                if (et == EventType.MouseDown || et == EventType.MouseUp || et == EventType.MouseDrag || et == EventType.ScrollWheel)
+                {
+                    FlushAllGameInputs(true);
+                    Event.current.Use();
+                }
+            }
+
             if (m_drawSoftCursor && Event.current != null && Event.current.type == EventType.Repaint && m_texGold != null && m_texBg != null)
             {
                 Vector2 mp = Event.current.mousePosition;
@@ -1964,6 +2225,11 @@ namespace GungeonArmoryMod
                 string cmd = m_consoleInput;
                 m_consoleInput = "";
                 ExecuteCommand(cmd);
+                FlushAllGameInputs(true);
+                if (m_open)
+                {
+                    EnforceGameInputLocked();
+                }
                 m_focusConsole = true;
             }
             GUILayout.EndHorizontal();
