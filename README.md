@@ -11,7 +11,7 @@ Permite abrir una ventana superpuesta dentro del juego para dar armas u objetos 
 - **`F2`**: abre o cierra el panel del mod (`CONSOLA` y `BUSCADOR VISUAL`) liberando el cursor del juego.
 - **`F3`**: alterna el cursor por software dibujado por el mod (útil si el cursor del sistema no aparece en pantalla completa).
 - **Buscador visual**: filtra todo el catálogo en tiempo real por nombre, tipo (`Arma`, `Pasivo`, `Activo`) y calidad (`S`, `A`, `B`, `C`, `D`, etc.) para entregar o spawnear con un clic.
-- **Barra de botones rápidos**: acceso directo a acciones frecuentes (`Pack Aleat.`, `Equipo`, `Mapa`, `Munición`, etc.).
+- **Barra de botones rápidos**: acceso directo a acciones frecuentes (`Pack Aleat.`, `Purificar`, `Equipo`, `Mapa`, `Munición`, etc.).
 
 ## Comandos de consola
 
@@ -31,6 +31,8 @@ Permite abrir una ventana superpuesta dentro del juego para dar armas u objetos 
 | `map` / `reveal` | Revela todas las salas del piso actual. |
 | `map on` / `map off` | Activa/desactiva el revelado automático al cambiar de piso. |
 | `inv` / `inventory` / `equipo` / `items` | Muestra armas, objetos, recursos y el **desglose y total de maldición** (avisa si `>= 10`). |
+| `cleanse` / `purify` / `purificar` / `uncurse` | Deja la maldición en `0`, reinicia el medidor de vasijas malditas y elimina a *Lord of the Jammed* si estaba activo. |
+| `curse [0 \| -n \| +n \| valor]` | Consulta, suma, resta o fija puntos de maldición (elimina a *Lord of the Jammed* si baja de `10`). |
 | `pack` / `kit` / `random` / `loadout` | Entrega un conjunto aleatorio (`1` arma S, `1` objeto S, `2` armas A/B/C, `2` objetos A/B/C, `+5` llaves, `+10` blanks, `+3` armor y `+5` contenedores de vida). Usa `pack clear` para limpiar antes de dar el paquete. |
 | `clear` | Limpia el registro de la consola del mod. |
 | `help` | Muestra la lista de comandos disponibles. |
@@ -55,7 +57,7 @@ node build-and-install.mjs
 
 El script compila `GungeonArmoryMod.cs` en `dist\GungeonArmoryMod.dll` y lo copia a `<ETG_DIR>\BepInEx\plugins\GungeonArmoryMod.dll`.
 
-Al abrir el juego, puedes confirmar que el plugin cargó revisando `<ETG_DIR>\BepInEx\LogOutput.log` (`Gungeon Armory Sandbox v1.0.6 cargado`).
+Al abrir el juego, puedes confirmar que el plugin cargó revisando `<ETG_DIR>\BepInEx\LogOutput.log` (`Gungeon Armory Sandbox v1.0.7 cargado`).
 
 ## Desinstalación
 
@@ -82,6 +84,7 @@ Si tu juego está en otra ruta, pasa `-GameDir "RUTA\A\EnterTheGungeon"`.
 - **`v1.0.4`**: Comando `pack` (`kit` / `random` / `loadout` y `pack clear`) para generar conjuntos aleatorios por categoría.
 - **`v1.0.5`**: Corrección de `infammo` y `ammo` para armas de haz que consumen munición mediante `LoseAmmo` (como *Mourning Star*).
 - **`v1.0.6`**: Desglose de maldición por arma/objeto, maldición total y aviso de *Lord of the Jammed* en `inv`, además de rutas portables en `build-and-install.mjs` y documentación en `README.md`.
+- **`v1.0.7`**: Comandos `cleanse`/`purify` y `curse [0|-n|+n|valor]` más botón rápido `Purificar` (reorganizado en 2 filas) para quitar o ajustar maldición sin altares y eliminar a *Lord of the Jammed* si baja de `10`.
 
 ## Licencia
 

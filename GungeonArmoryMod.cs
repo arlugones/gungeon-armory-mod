@@ -13,7 +13,7 @@ namespace GungeonArmoryMod
     {
         public const string PluginGuid = "com.gungeon.armorymod";
         public const string PluginName = "Gungeon Armory Sandbox";
-        public const string PluginVersion = "1.0.6";
+        public const string PluginVersion = "1.0.7";
         private const string OverrideKey = "GungeonArmoryMod";
         private const KeyCode ToggleKey = KeyCode.F2;
         private const KeyCode SoftCursorKey = KeyCode.F3;
@@ -62,6 +62,7 @@ namespace GungeonArmoryMod
         private object m_lastDungeon = null;
         private PlayerController m_lastPlayer = null;
         private PlayerController m_inputLockedPlayer = null;
+        private StatModifier m_curseMod = null;
 
         private bool m_catalogBuilt = false;
         private System.Random m_rng = new System.Random();
@@ -716,6 +717,8 @@ namespace GungeonArmoryMod
                 AddLog("  heal                      - Cura toda la salud");
                 AddLog("  armor <n> | keys <n> | money <n> | blanks <n>");
                 AddLog("  inv / equipo / items      - Lista armas, objetos, recursos y maldicion");
+                AddLog("  cleanse / purify          - Deja la maldicion en 0 (y quita Lord of the Jammed)");
+                AddLog("  curse [0|-n|+n|valor]     - Consulta, suma, resta o fija puntos de maldicion");
                 AddLog("  pack [clear]              - Da un pack aleatorio (S/A/B/C + recursos)");
                 AddLog("  map [on|off]              - Revela el mapa (o auto-revelado en cada piso)");
                 AddLog("  clear [guns|items|all]    - Limpia inventario");
@@ -892,6 +895,18 @@ namespace GungeonArmoryMod
             {
                 bool clearFirst = (argsRest.ToLowerInvariant() == "clear");
                 GiveRandomPack(player, clearFirst);
+                return;
+            }
+
+            if (cmd == "cleanse" || cmd == "purify" || cmd == "purificar" || cmd == "uncurse")
+            {
+                SetCurseTo(player, 0f);
+                return;
+            }
+
+            if (cmd == "curse" || cmd == "maldicion")
+            {
+                HandleCurseCommand(player, argsRest);
                 return;
             }
 
@@ -1128,6 +1143,141 @@ namespace GungeonArmoryMod
             int next = Math.Max(0, player.Blanks + amt);
             player.Blanks = next;
             AddLog(string.Format("Fogueos actuales: {0}", next));
+        }
+
+        private void HandleCurseCommand(PlayerController player, string argsRest)
+        {
+            if (player == null || player.stats == null)
+            {
+                AddLog("No hay jugador activo.");
+                return;
+            }
+
+            if (string.IsNullOrEmpty(argsRest))
+            {
+                float cur = player.stats.GetStatValue(PlayerStats.StatType.Curse);
+                int totalInt = PlayerStats.GetTotalCurse();
+                AddLog(string.Format("Maldicion actual: {0} (total equipo: {1}). Uso: curse 0 | curse -2 | curse +1 | cleanse", cur.ToString("0.##", CultureInfo.InvariantCulture), totalInt));
+                return;
+            }
+
+            string tok = argsRest.Trim().ToLowerInvariant().Replace(',', '.');
+            if (tok == "clear" || tok == "reset" || tok == "cleanse" || tok == "purify")
+            {
+                SetCurseTo(player, 0f);
+                return;
+            }
+
+            if (tok.StartsWith("+") || tok.StartsWith("-"))
+            {
+                float val;
+                if (float.TryParse(tok, NumberStyles.Float, CultureInfo.InvariantCulture, out val))
+                {
+                    if (val < -1000f) val = -1000f;
+                    if (val > 1000f) val = 1000f;
+                    AdjustCurse(player, val);
+                    return;
+                }
+            }
+            else
+            {
+                float target;
+                if (float.TryParse(tok, NumberStyles.Float, CultureInfo.InvariantCulture, out target))
+                {
+                    if (target < -1000f) target = -1000f;
+                    if (target > 1000f) target = 1000f;
+                    SetCurseTo(player, target);
+                    return;
+                }
+            }
+
+            AddLog("Valor invalido. Ejemplos: curse 0 | curse -2 | curse -1.5 | curse +1 | cleanse");
+        }
+
+        private void SetCurseTo(PlayerController player, float target)
+        {
+            if (player == null || player.stats == null)
+            {
+                AddLog("No hay jugador activo.");
+                return;
+            }
+            float current = player.stats.GetStatValue(PlayerStats.StatType.Curse);
+            float delta = target - current;
+            AdjustCurse(player, delta);
+        }
+
+        private void AdjustCurse(PlayerController player, float delta)
+        {
+            if (player == null || player.stats == null)
+            {
+                AddLog("No hay jugador activo.");
+                return;
+            }
+
+            float before = player.stats.GetStatValue(PlayerStats.StatType.Curse);
+            player.CurrentCurseMeterValue = 0f;
+
+            if (Math.Abs(delta) >= 0.0001f)
+            {
+                if (player.ownerlessStatModifiers == null)
+                {
+                    player.ownerlessStatModifiers = new List<StatModifier>();
+                }
+                if (m_curseMod != null && player.ownerlessStatModifiers.Contains(m_curseMod))
+                {
+                    m_curseMod.amount += delta;
+                }
+                else
+                {
+                    m_curseMod = StatModifier.Create(PlayerStats.StatType.Curse, StatModifier.ModifyMethod.ADDITIVE, delta);
+                    player.ownerlessStatModifiers.Add(m_curseMod);
+                }
+                player.stats.RecalculateStats(player, true, false);
+            }
+
+            float after = player.stats.GetStatValue(PlayerStats.StatType.Curse);
+            int totalInt = PlayerStats.GetTotalCurse();
+            bool reaperRemoved = false;
+            if (after < 10f && totalInt < 10)
+            {
+                reaperRemoved = TryDespawnLordOfTheJammed();
+            }
+
+            if (Math.Abs(delta) < 0.0001f)
+            {
+                AddLog(string.Format("Maldicion actual: {0} (sin cambios).", after.ToString("0.##", CultureInfo.InvariantCulture)));
+            }
+            else
+            {
+                AddLog(string.Format("Maldicion: {0} -> {1} ({2} | total equipo: {3})", before.ToString("0.##", CultureInfo.InvariantCulture), after.ToString("0.##", CultureInfo.InvariantCulture), FormatSigned(after - before), totalInt));
+            }
+
+            if (reaperRemoved)
+            {
+                AddLog("Lord of the Jammed eliminado.");
+            }
+        }
+
+        private bool TryDespawnLordOfTheJammed()
+        {
+            bool removed = false;
+            try
+            {
+                if (SuperReaperController.Instance != null && SuperReaperController.Instance.gameObject != null)
+                {
+                    UnityEngine.Object.Destroy(SuperReaperController.Instance.gameObject);
+                    removed = true;
+                }
+                if (GameManager.HasInstance && GameManager.Instance.Dungeon != null && GameManager.Instance.Dungeon.CurseReaperActive)
+                {
+                    GameManager.Instance.Dungeon.CurseReaperActive = false;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex);
+            }
+            return removed;
         }
 
         private static string GetPickupLabel(PickupObject po)
@@ -1773,19 +1923,25 @@ namespace GungeonArmoryMod
         private void DrawQuickBar()
         {
             PlayerController player = GetPlayer();
-            GUILayout.BeginHorizontal(m_panelStyle);
+            GUILayout.BeginVertical(m_panelStyle);
+            GUILayout.BeginHorizontal();
             if (GUILayout.Button("+Municion", m_btnStyle)) { if (player != null) RefillAmmo(player); else AddLog("No hay jugador activo."); }
             if (GUILayout.Button(m_infAmmo ? "Mun. Inf: ON" : "Mun. Inf: OFF", m_infAmmo ? m_btnActiveStyle : m_btnStyle)) { if (player != null) SetInfAmmo(player, !m_infAmmo); else AddLog("No hay jugador activo."); }
             if (GUILayout.Button(m_godMode ? "Dios: ON" : "Dios: OFF", m_godMode ? m_btnActiveStyle : m_btnStyle)) { if (player != null) SetGodMode(player, !m_godMode); else AddLog("No hay jugador activo."); }
             if (GUILayout.Button("Curar", m_btnStyle)) { if (player != null) HealPlayer(player); else AddLog("No hay jugador activo."); }
             if (GUILayout.Button("+2 Arm.", m_btnStyle)) { if (player != null) AddArmor(player, 2); else AddLog("No hay jugador activo."); }
             if (GUILayout.Button("+10 Llaves", m_btnStyle)) { if (player != null) AddKeys(player, 10); else AddLog("No hay jugador activo."); }
+            GUILayout.EndHorizontal();
+            GUILayout.Space(2f);
+            GUILayout.BeginHorizontal();
             if (GUILayout.Button("+500 $", m_btnStyle)) { if (player != null) AddMoney(player, 500); else AddLog("No hay jugador activo."); }
             if (GUILayout.Button("+5 Fogueos", m_btnStyle)) { if (player != null) AddBlanks(player, 5); else AddLog("No hay jugador activo."); }
             if (GUILayout.Button("Mapa", m_autoRevealMap ? m_btnActiveStyle : m_btnStyle)) { RevealMap(false); }
             if (GUILayout.Button("Equipo", m_btnStyle)) { m_tab = 0; if (player != null) ShowInventory(player); else AddLog("No hay jugador activo."); }
+            if (GUILayout.Button("Purificar", m_btnStyle)) { m_tab = 0; if (player != null) SetCurseTo(player, 0f); else AddLog("No hay jugador activo."); }
             if (GUILayout.Button("Pack Aleat.", m_btnActiveStyle)) { m_tab = 0; if (player != null) GiveRandomPack(player, false); else AddLog("No hay jugador activo."); }
             GUILayout.EndHorizontal();
+            GUILayout.EndVertical();
         }
 
         private void DrawConsoleTab()
@@ -1812,7 +1968,7 @@ namespace GungeonArmoryMod
             }
             GUILayout.EndHorizontal();
 
-            GUILayout.Label("Ejemplos: pack  |  pack clear  |  inv  |  give 480  |  map  |  map on  |  infammo on", m_mutedStyle);
+            GUILayout.Label("Ejemplos: cleanse  |  curse -2  |  inv  |  pack  |  give 480  |  map  |  infammo on", m_mutedStyle);
 
             if (m_focusConsole)
             {
